@@ -1039,5 +1039,6 @@ ${keys(['MCP standardises how AI apps connect to tools and data.', 'Servers expo
   };
   for (const p of PAGES) if (HI[p.id]) p.hi = { lead: HI[p.id][0], points: HI[p.id][1] };
 
+  window.TUT_KIT = { code, note, tbl, ul, ol, keys };
   window.AI_TUTORIAL = PAGES;
 })();

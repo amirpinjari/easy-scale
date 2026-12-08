@@ -15,6 +15,7 @@
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
     window: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
     sheets: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/>',
+    chart: '<path d="M4 20V4M4 20h16"/><path d="M8 16l4-5 3 3 5-7"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     moon: '<path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/>',
@@ -64,7 +65,7 @@
   const CALLOUT = { warn: ['alert', 'Watch out'], tip: ['bulb', 'Good to know'], insight: ['sparkles', 'Key idea'], next: ['arrow', 'Coming up'] };
   const KIND = { concept: 'Concept', problem: 'Problem', technique: 'Technique', recap: 'Recap' };
   const LEGEND = { req: 'request', res: 'response', err: 'failed', msg: 'message', hit: 'cache hit' };
-  const NAV = [['Learn', 'book', true], ['Practice', 'settings'], ['Design Lab', 'window'], ['Cheatsheets', 'sheets'], ['AI Learning', 'sparkles']];
+  const NAV = [['Learn', 'book', true], ['Practice', 'settings'], ['Design Lab', 'window'], ['Cheatsheets', 'sheets'], ['AI Learning', 'sparkles'], ['Data Science', 'chart']];
 
   const logo = `<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
       <path d="M16 10.6V15.4M8.2 19.4V15.4H23.8V18.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
@@ -79,7 +80,7 @@
       <button class="menu-btn" id="menu-btn" aria-label="Open the course menu">${icon('menu', 20, 2.2)}</button>
       <a class="brand" href="#/">${logo}<span class="brand__name">System <span>Design</span></span></a>
       <nav class="nav">${NAV.map(([l, i, a]) => `<button class="nav__item ${a ? 'is-active' : ''}" data-nav="${l}">${icon(i, 16)}<span>${l}</span></button>`).join('')}</nav>
-      <button class="search" id="search-open" aria-label="Search the course">${icon('search', 16)}<span class="search__hint">Search lessons & AI…</span><kbd>${isMac ? '⌘K' : 'Ctrl K'}</kbd></button>
+      <button class="search" id="search-open" aria-label="Search the course">${icon('search', 16)}<span class="search__hint">Search everything…</span><kbd>${isMac ? '⌘K' : 'Ctrl K'}</kbd></button>
       <button class="icon-btn" id="skin-btn" aria-label="Switch look"></button>
       <button class="icon-btn" id="font-btn" aria-label="Change font"></button>
       <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"></button>
@@ -361,7 +362,7 @@
   $('#theme-btn').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 
-  const NAV_ROUTE = { Learn: null, Practice: 'practice', 'Design Lab': 'lab', Cheatsheets: 'cheatsheets', 'AI Learning': 'ai' };
+  const NAV_ROUTE = { Learn: null, Practice: 'practice', 'Design Lab': 'lab', Cheatsheets: 'cheatsheets', 'AI Learning': 'ai', 'Data Science': 'ds' };
   document.querySelectorAll('[data-nav]').forEach((b) => (b.onclick = () => {
     const r = NAV_ROUTE[b.dataset.nav];
     if (r) location.hash = `#/${r}`;
@@ -394,7 +395,9 @@
       .map((l) => ({ href: `#/${l.id}`, title: l.title, sub: `${CHAPTERS.find((c) => c.id === l.chapter).title}${l.placeholder ? ' · soon' : ''}`, ic: 'book' }));
     const ai = (window.AI_TUTORIAL || []).filter((p) => q && (p.title.toLowerCase().includes(q) || strip(p.body).includes(q)))
       .sort((a, b) => b.title.toLowerCase().includes(q) - a.title.toLowerCase().includes(q))
-      .map((p) => ({ href: `#/ai/${p.id}`, title: p.title, sub: `AI Learning · ${p.group}`, ic: 'sparkles' }));
+      .map((p) => ({ href: `#/ai/${p.id}`, title: p.title, sub: `AI Learning · ${p.group}`, ic: 'sparkles' }))
+      .concat((window.DS_TUTORIAL || []).filter((p) => q && (p.title.toLowerCase().includes(q) || strip(p.body).includes(q)))
+        .map((p) => ({ href: `#/ds/${p.id}`, title: p.title, sub: `Data Science · ${p.group}`, ic: 'chart' })));
     sxResults = q ? [...lessons.filter((r) => r.title.toLowerCase().includes(q)), ...ai.filter((r) => r.title.toLowerCase().includes(q)), ...lessons.filter((r) => !r.title.toLowerCase().includes(q)), ...ai.filter((r) => !r.title.toLowerCase().includes(q))] : lessons;
     sxIndex = 0;
     $('#sx-list').innerHTML = sxResults.length

@@ -254,16 +254,16 @@
       };
       el.querySelectorAll('[data-f]').forEach((i) => (i.oninput = run)); run();
     },
-    exam(el, PAGES) {
+    exam(el, PAGES, key = 'ai') {
       const pool = PAGES.flatMap((p) => p.quiz.map((q) => ({ ...q, page: p })));
-      const best = () => { try { return +localStorage.getItem('sd:aiExam') || 0; } catch { return 0; } };
+      const best = () => { try { return +localStorage.getItem(`sd:${key}Exam`) || 0; } catch { return 0; } };
       function start() {
         const qs = pool.slice().sort(() => Math.random() - 0.5).slice(0, 20);
         let i = 0, score = 0;
         const show = () => {
           if (i >= qs.length) {
             const pct = Math.round((score / qs.length) * 100), pass = pct >= 80;
-            if (pct > best()) try { localStorage.setItem('sd:aiExam', pct); } catch {}
+            if (pct > best()) try { localStorage.setItem(`sd:${key}Exam`, pct); } catch {}
             el.innerHTML = `<div class="pg exam exam--done"><div class="exam__big ${pass ? 'is-pass' : 'is-fail'}">${pct}%</div><h2>${pass ? 'Passed! 🎉' : 'Not yet: 80% needed'}</h2><p>${score} of ${qs.length} correct · best score ${Math.max(best(), pct)}%</p><button type="button" class="tut-btn tut-btn--primary" id="again">Take a new exam</button></div>`;
             el.querySelector('#again').onclick = start;
             return;
@@ -290,16 +290,19 @@
     },
   };
 
-  function aiLearning(root, sub) {
+  // A tutorial section (AI Learning, Data Science): sidebar of topics, one page per topic.
+  const makeTutorial = (cfg) => function tutorial(root, sub) {
     const LESSONS = window.COURSE.LESSONS;
-    const PAGES = window.AI_TUTORIAL;
+    const PAGES = cfg.pages();
+    const B = cfg.key;
     const groups = [...new Set(PAGES.map((p) => p.group))];
-    let seen; try { seen = new Set(JSON.parse(localStorage.getItem('sd:aiSeen') || '[]')); } catch { seen = new Set(); }
-    let lang; try { lang = localStorage.getItem('sd:aiLang') === 'hi' ? 'hi' : 'en'; } catch { lang = 'en'; }
+    let seen; try { seen = new Set(JSON.parse(localStorage.getItem(`sd:${B}Seen`) || '[]')); } catch { seen = new Set(); }
+    let lang = 'en';
+    if (cfg.hinglish) try { lang = localStorage.getItem('sd:aiLang') === 'hi' ? 'hi' : 'en'; } catch {}
     let current = sub;
     const UI = {
-      en: { home: 'AI Tutorial Home', start: 'Start learning →', test: 'Test yourself', watch: 'Watch the animated lesson →', live: 'Live diagram from', back: 'Back to home', read: 'read', pages: 'pages' },
-      hi: { home: 'AI Tutorial Home', start: 'Seekhna shuru karein →', test: 'Khud ko test karein', watch: 'Animated lesson dekhein →', live: 'Live diagram:', back: 'Home par wapas', read: 'padhe', pages: 'pages' },
+      en: { start: 'Start learning →', test: 'Test yourself', watch: 'Watch the animated lesson →', live: 'Live diagram from', back: 'Back to home', read: 'read', pages: 'pages' },
+      hi: { start: 'Seekhna shuru karein →', test: 'Khud ko test karein', watch: 'Animated lesson dekhein →', live: 'Live diagram:', back: 'Home par wapas', read: 'padhe', pages: 'pages' },
     };
     const t = (k) => UI[lang][k];
     let stages = [];
@@ -309,6 +312,7 @@
       st.setScene(LESSONS[lesson].steps[Math.min(step, LESSONS[lesson].steps.length - 1)].scene);
       stages.push(st);
     };
+    const anim = (el, name) => { const a = window.DSAnim?.[name]?.(el); if (a) stages.push(a); };
 
     root.innerHTML = `<div class="tut">
       <aside class="tut-side" id="tut-side"></aside>
@@ -316,34 +320,40 @@
     const side = root.querySelector('#tut-side'), main = root.querySelector('#tut-main');
 
     function renderSide(cur) {
-      side.innerHTML = `<div class="tut-lang" role="group" aria-label="Language"><button type="button" data-lang="en" class="${lang === 'en' ? 'is-on' : ''}">English</button><button type="button" data-lang="hi" class="${lang === 'hi' ? 'is-on' : ''}">Hinglish</button></div><a class="tut-side__home ${cur ? '' : 'is-active'}" href="#/ai">${t('home')}</a>` +
+      side.innerHTML = (cfg.hinglish ? `<div class="tut-lang" role="group" aria-label="Language"><button type="button" data-lang="en" class="${lang === 'en' ? 'is-on' : ''}">English</button><button type="button" data-lang="hi" class="${lang === 'hi' ? 'is-on' : ''}">Hinglish</button></div>` : '') +
+        `<a class="tut-side__home ${cur ? '' : 'is-active'}" href="#/${B}">${cfg.crumb} Home</a>` +
         groups.map((g) => `<div class="tut-side__group">${g}</div>` + PAGES.filter((p) => p.group === g).map((p) =>
-          `<a class="tut-side__link ${p.id === cur ? 'is-active' : ''}" href="#/ai/${p.id}">${p.title}${seen.has(p.id) ? '<span class="tut-side__tick">✓</span>' : ''}</a>`).join('')).join('');
+          `<a class="tut-side__link ${p.id === cur ? 'is-active' : ''}" href="#/${B}/${p.id}">${p.title}${seen.has(p.id) ? '<span class="tut-side__tick">✓</span>' : ''}</a>`).join('')).join('');
       side.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => { lang = b.dataset.lang; try { localStorage.setItem('sd:aiLang', lang); } catch {} show(current); }));
     }
 
     function renderHome() {
-      main.innerHTML = `<span class="eyebrow">AI Learning</span><h1 class="title">AI Systems Tutorial</h1>
-        <p class="tut-lead">Learn how to design, build and run software that uses AI models, from what a token is to RAG, agents and evaluation. Every page has explanations, Python examples, notes and a short quiz. Start at the beginning or jump to any topic.</p>
-        ${lang === 'hi' ? `<div class="tut-hi"><b>Hinglish mein</b><p>AI wala software kaise design, build aur production mein chalaya jaata hai: tokens se lekar RAG, agents aur evaluation tak. Har page par explanation, Python examples, notes aur quiz hai. Upar se shuru karein ya koi bhi topic chunein. Playground mein khud try karein aur aakhir mein Final Exam dein.</p></div>` : ''}
-        <div class="tut-cta"><a class="tut-btn tut-btn--primary" href="#/ai/${PAGES[0].id}">${t('start')}</a><span>${PAGES.length} ${t('pages')} · ${seen.size} ${t('read')}</span></div>
-        ${groups.map((g) => `<h2>${g}</h2><div class="tut-cards">${PAGES.filter((p) => p.group === g).map((p) =>
-          `<a class="card tut-card" href="#/ai/${p.id}"><div class="ai-stage ai-stage--sm" data-l="${p.lesson}" data-s="${p.step}"></div><b>${p.title}</b>${seen.has(p.id) ? '<small>✓ read</small>' : ''}</a>`).join('')}</div>`).join('')}`;
+      const thumbs = !cfg.anim;
+      main.innerHTML = `<span class="eyebrow">${cfg.name}</span><h1 class="title">${cfg.homeTitle}</h1>
+        <p class="tut-lead">${cfg.homeLead}</p>
+        ${lang === 'hi' && cfg.homeHi ? `<div class="tut-hi"><b>Hinglish mein</b><p>${cfg.homeHi}</p></div>` : ''}
+        ${cfg.heroAnim ? '<figure class="tut-fig"><div class="dsa-host" id="hero"></div></figure>' : ''}
+        <div class="tut-cta"><a class="tut-btn tut-btn--primary" href="#/${B}/${PAGES[0].id}">${t('start')}</a><span>${PAGES.length} ${t('pages')} · ${seen.size} ${t('read')}</span></div>
+        ${groups.map((g, gi) => `<h2>${g}</h2><div class="tut-cards">${PAGES.filter((p) => p.group === g).map((p) =>
+          `<a class="card tut-card" href="#/${B}/${p.id}">${p.lesson ? `<div class="ai-stage ai-stage--sm" data-l="${p.lesson}" data-s="${p.step}"></div>` : `<div class="tut-card__num" style="--tone:var(--${['violet', 'green', 'orange', 'blue', 'red'][gi % 5]})">${PAGES.indexOf(p) + 1}</div>`}<b>${p.title}</b>${seen.has(p.id) ? '<small>✓ read</small>' : ''}</a>`).join('')}</div>`).join('')}`;
       main.querySelectorAll('.ai-stage').forEach((el) => mount(el, el.dataset.l, +el.dataset.s));
+      if (cfg.heroAnim) anim(main.querySelector('#hero'), cfg.heroAnim);
     }
 
     function renderPage(p) {
       const i = PAGES.indexOf(p), prev = PAGES[i - 1], next = PAGES[i + 1];
-      const nav = `<div class="tut-pn">${prev ? `<a class="tut-btn" href="#/ai/${prev.id}">❮ ${prev.title}</a>` : '<span></span>'}${next ? `<a class="tut-btn tut-btn--primary" href="#/ai/${next.id}">${next.title} ❯</a>` : `<a class="tut-btn tut-btn--primary" href="#/ai">${t('back')}</a>`}</div>`;
-      main.innerHTML = `<div class="tut-crumb"><a href="#/ai">AI Tutorial</a> › ${p.group} › ${p.title}</div>
-        <h1 class="title">${p.title}</h1>${nav}
-        <figure class="tut-fig"><div class="ai-stage ai-stage--lg"></div><figcaption>${t('live')} <b>${LESSONS[p.lesson].title}</b> · <a href="#/${p.lesson}/${p.step + 1}">${t('watch')}</a></figcaption></figure>
+      const nav = `<div class="tut-pn">${prev ? `<a class="tut-btn" href="#/${B}/${prev.id}">❮ ${prev.title}</a>` : '<span></span>'}${next ? `<a class="tut-btn tut-btn--primary" href="#/${B}/${next.id}">${next.title} ❯</a>` : `<a class="tut-btn tut-btn--primary" href="#/${B}">${t('back')}</a>`}</div>`;
+      const fig = p.anim
+        ? `<figure class="tut-fig"><div class="dsa-host"></div><figcaption>Interactive animation · use the controls under it</figcaption></figure>`
+        : `<figure class="tut-fig"><div class="ai-stage ai-stage--lg"></div><figcaption>${t('live')} <b>${LESSONS[p.lesson].title}</b> · <a href="#/${p.lesson}/${p.step + 1}">${t('watch')}</a></figcaption></figure>`;
+      main.innerHTML = `<div class="tut-crumb"><a href="#/${B}">${cfg.crumb}</a> › ${p.group} › ${p.title}</div>
+        <h1 class="title">${p.title}</h1>${nav}${fig}
         ${lang === 'hi' && p.hi ? `<div class="tut-hi"><b>Hinglish mein samjhein</b><p>${p.hi.lead}</p><ul>${p.hi.points.map((x) => `<li>${x}</li>`).join('')}</ul><small>Neeche poora page English mein hai.</small></div>` : ''}
         <div class="tut-body">${p.body}</div>${p.widget ? '<div id="tut-widget"></div>' : ''}
         ${p.quiz.length ? `<section class="tut-quiz"><h2>${t('test')}</h2>${p.quiz.map((q, qi) => `<div class="tut-q" data-q="${qi}"><p><b>${qi + 1}.</b> ${q.q}</p><div class="tut-q__opts">${q.opts.map((o, oi) => `<button type="button" data-o="${oi}">${o}</button>`).join('')}</div><p class="tut-q__why" hidden></p></div>`).join('')}</section>` : ''}
         ${nav}`;
-      mount(main.querySelector('.ai-stage'), p.lesson, p.step);
-      if (p.widget) WIDGETS[p.widget](main.querySelector('#tut-widget'), PAGES);
+      if (p.anim) anim(main.querySelector('.dsa-host'), p.anim); else mount(main.querySelector('.ai-stage'), p.lesson, p.step);
+      if (p.widget) WIDGETS[p.widget](main.querySelector('#tut-widget'), PAGES, B);
       main.querySelectorAll('.tut-quiz .tut-q').forEach((box) => {
         const q = p.quiz[+box.dataset.q];
         box.querySelectorAll('button').forEach((b) => (b.onclick = () => {
@@ -362,7 +372,7 @@
         b.textContent = 'Copied!'; setTimeout(() => (b.textContent = 'Copy'), 1200);
       }));
       seen.add(p.id);
-      try { localStorage.setItem('sd:aiSeen', JSON.stringify([...seen])); } catch {}
+      try { localStorage.setItem(`sd:${B}Seen`, JSON.stringify([...seen])); } catch {}
     }
 
     function show(id) {
@@ -372,24 +382,35 @@
       renderSide(p && p.id);
       if (p) renderPage(p); else renderHome();
       root.scrollTop = 0;
-      document.title = `${p ? p.title + ' — ' : ''}AI Learning — System Design`;
+      document.title = `${p ? p.title + ' — ' : ''}${cfg.name} — System Design`;
     }
     show(sub);
     return {
       sub: show,
       destroy: stopStages,
       key(e) {
-        const i = PAGES.findIndex((x) => location.hash === `#/ai/${x.id}`);
-        if (e.key === 'ArrowRight' && PAGES[i + 1]) location.hash = `#/ai/${PAGES[i + 1].id}`;
-        if (e.key === 'ArrowLeft' && i > 0) location.hash = `#/ai/${PAGES[i - 1].id}`;
+        const i = PAGES.findIndex((x) => location.hash === `#/${B}/${x.id}`);
+        if (e.key === 'ArrowRight' && PAGES[i + 1]) location.hash = `#/${B}/${PAGES[i + 1].id}`;
+        if (e.key === 'ArrowLeft' && i > 0) location.hash = `#/${B}/${PAGES[i - 1].id}`;
       },
     };
-  }
+  };
+
+  const aiLearning = makeTutorial({
+    key: 'ai', pages: () => window.AI_TUTORIAL, name: 'AI Learning', crumb: 'AI Tutorial', homeTitle: 'AI Systems Tutorial', hinglish: true,
+    homeLead: 'Learn how to design, build and run software that uses AI models, from what a token is to RAG, agents and evaluation. Every page has explanations, Python examples, notes and a short quiz. Start at the beginning or jump to any topic.',
+    homeHi: 'AI wala software kaise design, build aur production mein chalaya jaata hai: tokens se lekar RAG, agents aur evaluation tak. Har page par explanation, Python examples, notes aur quiz hai. Upar se shuru karein ya koi bhi topic chunein. Playground mein khud try karein aur aakhir mein Final Exam dein.',
+  });
+  const dataScience = makeTutorial({
+    key: 'ds', pages: () => window.DS_TUTORIAL, name: 'Data Science', crumb: 'Data Science', homeTitle: 'Data Science & Deep Learning Tutorial', heroAnim: 'neuralnet',
+    homeLead: 'From your first dataset to neural networks, CNNs and transformers. Every page has an interactive animation you can play with, plus explanations, Python examples (pandas, scikit-learn, PyTorch), notes and a short quiz.',
+  });
 
   window.VIEWS = {
     practice: { nav: 'Practice', render: practice },
     lab: { nav: 'Design Lab', render: (el) => window.awsLab(el) },
     cheatsheets: { nav: 'Cheatsheets', render: cheatsheets },
     ai: { nav: 'AI Learning', render: aiLearning },
+    ds: { nav: 'Data Science', render: dataScience },
   };
 })();
