@@ -62,7 +62,13 @@
     lambdaMem: 512, lambdaTimeout: 10, lambdaArch: 'x86', lambdaFns: 1, lambdaPC: 0, lambdaConc: 1000,
     alb: false, apigw: false, apigwType: 'http', waf: false, cloudfront: false, s3: false, sqs: false,
     cache: false, cacheType: 'cache.t3.medium', rdsType: 'db.t3.medium', replicas: 0, multiAz: false,
+    ai: false, aiShare: 0.1, aiModel: 'large', aiIn: 3000, aiOut: 400, rag: false, aiCache: false,
   };
+  // AI: [label, $ per 1M input, $ per 1M output, time to first token (s), output tokens/s] — example rates, check Amazon Bedrock pricing
+  const AI_MODELS = { small: ['Small LLM (fast, cheap)', 1, 5, 0.3, 150], large: ['Large LLM (smartest)', 5, 25, 0.6, 60] };
+  const AI_SHARE = [0.01, 0.05, 0.1, 0.25, 0.5];
+  const AI_IN = [1000, 3000, 8000, 20000], AI_OUT = [100, 400, 1000, 2000];
+  const AI_TPM_QUOTA = 2e6; // example per-account tokens-per-minute quota
 
   const fmt = (n) => (n >= 1e9 ? `${+(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${+(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`);
   const usd = (n) => `$${n.toLocaleString('en-US', { minimumFractionDigits: n < 100 ? 2 : 0, maximumFractionDigits: n < 100 ? 2 : 0 })}`;
@@ -82,6 +88,10 @@
     if (!REGIONS[s.region]) s.region = 'us-east-1';
     s.regions = clamp(s.regions | 0 || 1, 1, 4);
     s.lambdaFns = clamp(Math.round(+s.lambdaFns) || 1, 1, MAX_FNS);
+    if (!AI_MODELS[s.aiModel]) s.aiModel = 'large';
+    if (!AI_SHARE.includes(s.aiShare)) s.aiShare = 0.1;
+    if (!AI_IN.includes(s.aiIn)) s.aiIn = 3000;
+    if (!AI_OUT.includes(s.aiOut)) s.aiOut = 400;
     return s;
   }
 
@@ -162,7 +172,22 @@
     let p95 = Math.round(net + (R > 1 ? 1 : 0) + (s.waf ? 1 : 0) + (s.apigw ? 12 : 0) + (s.alb ? 3 : 0) + computeMs + (s.compute === 'lambda' ? 0 : wait(computeUtil)) + wait(dbUtil));
     if (s.compute === 'lambda') p95 = Math.min(p95, T + net + 20);
     const computeErr = s.compute === 'lambda' ? 1 - (1 - throttle) * (1 - timeoutRate) : over(computeUtil);
-    const errors = 1 - (1 - computeErr) * (1 - apigwThrottle) * (1 - over(dbUtil)) * (1 - over(cacheUtil));
+    let errors = 1 - (1 - computeErr) * (1 - apigwThrottle) * (1 - over(dbUtil)) * (1 - over(cacheUtil));
+
+    // ---- AI feature (LLM via Amazon Bedrock) ----
+    let ai = null;
+    if (s.ai) {
+      const [, pin, pout, ttft, tps] = AI_MODELS[s.aiModel];
+      const miss = s.aiCache ? 0.7 : 1; // ~30% of AI questions repeat and are served from the response cache
+      const inTok = s.aiIn + (s.rag ? 2000 : 0); // RAG adds ~2k tokens of retrieved context
+      const calls = monthReq * legit * s.aiShare;
+      const llmCalls = calls * miss;
+      const peakCalls = peak * legit * s.aiShare * miss;
+      const tpm = peakCalls * 60 * (inTok + s.aiOut);
+      const throttle = tpm > AI_TPM_QUOTA ? 1 - AI_TPM_QUOTA / tpm : 0;
+      const first = net / 1000 + (s.rag ? 0.12 : 0) + ttft;
+      ai = { calls, llmCalls, peakCalls, inTok, tpm, throttle, ttft: first, total: first + s.aiOut / tps, cost: (llmCalls * (inTok * pin + s.aiOut * pout)) / 1e6 };
+    }
 
     // ---- availability (published SLAs, multiplied in series; regions in parallel) ----
     const multi = s.compute === 'lambda' ? true : s.alb && (s.compute === 'ec2' ? s.ec2Count : s.ecsTasks) >= 2;
@@ -172,6 +197,7 @@
     ];
     if (s.alb) chain.push(['ALB', 99.99]);
     if (s.apigw) chain.push(['API Gateway', 99.95]);
+    if (s.ai) chain.push(['Bedrock (AI requests)', 100 - (100 - 99.9) * s.aiShare]);
     const regional = chain.reduce((a, [, v]) => a * (v / 100), 1);
     // regions fail independently; failover via DNS is never perfect, so cap the gain
     const avail = R > 1 ? (1 - Math.pow(1 - regional, R)) * 99.995 : regional * 100;
@@ -233,6 +259,16 @@
     const az = s.multiAz ? 2 : 1;
     const dbInst = az + s.replicas + (R - 1) * Math.max(1, s.replicas);
     add('Amazon RDS', `${s.rdsType}${s.multiAz ? ' Multi-AZ' : ''}${s.replicas ? ` + ${s.replicas} read replica${s.replicas > 1 ? 's' : ''}` : ''}${R > 1 ? ` + ${(R - 1) * Math.max(1, s.replicas)} cross-region replica(s)` : ''}, 100 GB gp2 each`, `$${dprice}/hr per instance + $0.115/GB-month`, (dbInst * dprice * HRS + 100 * 0.115 * dbInst) * pm);
+    if (ai) {
+      const [name, pin, pout] = AI_MODELS[s.aiModel];
+      errors = 1 - (1 - errors) * (1 - ai.throttle * s.aiShare);
+      add('Amazon Bedrock (LLM)', `${name}: ${fmt(ai.llmCalls)} calls × (${fmt(ai.inTok)} in + ${fmt(s.aiOut)} out tokens)${s.aiCache ? ', 30% served from cache' : ''}`, `example $${pin}/M in + $${pout}/M out tokens`, ai.cost);
+      if (s.rag) {
+        addR('OpenSearch Serverless (vector search)', 'Vector collection, 2 OCU minimum (index + search)', '~$0.24/OCU-hr', 2 * 0.24 * HRS);
+        add('Bedrock embeddings', `${fmt(ai.calls)} queries × ~30 tokens + document updates`, 'example $0.02/M tokens', (ai.calls * 30) / 1e6 * 0.02 + 5);
+      }
+      if (s.aiCache && !s.cache) addR('ElastiCache (AI response cache)', '1 × cache.t3.medium', `$${CACHE['cache.t3.medium'][0]}/hr`, CACHE['cache.t3.medium'][0] * HRS);
+    }
     const outGb = (dynMonth * 10) / 1e6 + (staticToCompute ? (staticMonth * 50) / 1e6 : 0);
     add('Data transfer out', `${fmt(outGb)} GB to internet`, `$${egress}/GB`, outGb * egress);
     const total = bill.reduce((a, b) => a + b.cost, 0);
@@ -242,7 +278,7 @@
       : apigwThrottle > 0 ? 'apigw'
       : Math.max(computeUtil, dbUtil) < 0.75 ? null
       : s.compute !== 'lambda' && computeUtil >= dbUtil ? 'compute' : 'db';
-    return { users, peak, dynPeak, rp, monthReq, computeUtil, computeCap, dbUtil, cacheUtil, conc, lambdaDur, billedDur, throttle, timeoutRate, coldShare, coldMs, perFnRate, instances, apigwThrottle, p95, errors, avail, chain, bill, total, bottleneck, regs, R, net };
+    return { ai, users, peak, dynPeak, rp, monthReq, computeUtil, computeCap, dbUtil, cacheUtil, conc, lambdaDur, billedDur, throttle, timeoutRate, coldShare, coldMs, perFnRate, instances, apigwThrottle, p95, errors, avail, chain, bill, total, bottleneck, regs, R, net };
   }
 
   const health = (m) => (m.errors > 0.01 ? 'bad' : m.p95 > 500 || m.computeUtil > 0.85 || m.dbUtil > 0.85 ? 'warn' : 'ok');
@@ -266,6 +302,13 @@
       else if (s.lambdaFns >= 200) t.push(['tip', `${s.lambdaFns.toLocaleString()} functions is a lot to deploy and monitor. Use infrastructure as code (SAM/CDK) and shared layers, and watch the 75 GB code-storage quota.`]);
       if (s.lambdaArch === 'x86') t.push(['tip', 'Switch Lambda to arm64 (Graviton): about 20% cheaper per GB-second and usually a little faster.']);
       if (s.lambdaPC && s.lambdaPC > m.conc * 3) t.push(['tip', `Provisioned concurrency (${s.lambdaPC}) is far above peak need (~${fmt(m.conc)}). You are paying for idle warm environments.`]);
+    }
+    if (m.ai) {
+      if (m.ai.throttle > 0) t.push(['warn', `AI traffic needs ~${fmt(m.ai.tpm)} tokens/min but the example Bedrock quota is ${fmt(AI_TPM_QUOTA)}: ${Math.round(m.ai.throttle * 100)}% of AI calls are throttled. Request a quota increase, add the response cache, use the small model or shorten prompts.`]);
+      if (m.ai.total > 5) t.push(['tip', `A full AI answer takes ~${m.ai.total.toFixed(1)} s. Stream tokens to the user (first token in ~${m.ai.ttft.toFixed(1)} s) and keep answers short.`]);
+      if (s.aiModel === 'large') t.push(['tip', `The large model costs ${usd(m.ai.cost)}/month. Route easy requests to the small model to cut that sharply.`]);
+      if (!s.aiCache && s.aiShare >= 0.1) t.push(['tip', 'Add an AI response cache: repeated questions skip the model entirely (~30% here).']);
+      if (!s.rag) t.push(['tip', 'Without RAG the model only knows its training data. Add vector search to ground answers in your own documents.']);
     }
     if (!s.multiAz) t.push(['tip', 'RDS is Single-AZ: an AZ outage takes the database down. Enable Multi-AZ for production.']);
     if (s.compute !== 'lambda' && !(s.alb && (s.compute === 'ec2' ? s.ec2Count : s.ecsTasks) >= 2)) t.push(['tip', `Run at least 2 ${name} across AZs behind an ALB to remove the single point of failure.`]);
@@ -342,6 +385,13 @@
       links.sqs = L(ids[ids.length - 1], 'sqs'); links.wk = L('sqs', 'worker');
     }
 
+    if (s.ai) {
+      const [name] = AI_MODELS[s.aiModel];
+      ent.llm = E('big', cx + 10, -7, 'Amazon Bedrock', { sub: name, tags: [{ text: m.ai.throttle ? `throttled ${Math.round(m.ai.throttle * 100)}%` : `${fmt(m.ai.peakCalls)} calls/s`, tone: m.ai.throttle ? 'red' : 'violet' }] });
+      links.llm = L(ids[0], 'llm', { label: 'LLM', labelTone: 'violet' });
+      if (s.rag) { ent.vec = E('store', cx + 4.5, -11, 'Vector search', { sub: 'OpenSearch Serverless', tags: [{ text: 'RAG', tone: 'blue' }] }); links.vec = L(ids[0], 'vec', { style: 'dashed' }); }
+      if (s.aiCache && !s.cache) { ent.aic = E('cache', cx + 3.5, -6, 'AI response cache', { tags: [{ text: 'hit 30%', tone: 'green' }] }); links.aic = L(ids[0], 'aic', { style: 'off' }); }
+    }
     const vis = Math.min(7, 1 + Math.log10(Math.max(m.peak, 1)) * 1.05);
     const route = ['users'];
     if (m.R > 1) route.push('r53');
@@ -369,6 +419,12 @@
       flows.push({ route: ['sqs', 'worker'], pull: true, kind: 'msg', rate: Math.min(3, vis * 0.4) + 0.4 });
     }
     if (s.compute === 'ecs') flows.push({ route: ['ecr', ids[0]], kind: 'msg', rate: 0.25, speed: 0.5, size: 4 });
+    if (s.ai) {
+      const aiRoute = [...route];
+      if (s.rag) flows.push({ route: [...route, 'vec'], pick: 'rr', bounce: true, rate: Math.max(0.4, vis * 0.15) });
+      const cid = s.aiCache ? (s.cache ? 'cache' : 'aic') : null;
+      flows.push({ route: [...aiRoute, ...(cid ? [cid] : []), 'llm'], pick: 'rr', bounce: true, rate: Math.max(0.5, vis * 0.25), speed: 0.7, ...(cid ? { hit: { at: cid, p: 0.3 } } : {}), ...(m.ai.throttle ? { drop: { at: 'llm', p: Math.min(0.9, m.ai.throttle) } } : {}) });
+    }
     return { entities: ent, links, flows };
   }
 
@@ -503,6 +559,21 @@
             <label class="lab__row"><span>Read replicas</span><b id="v-replicas"></b></label><input type="range" min="0" max="5" data-r="replicas" />
             ${tog('cache', 'Amazon ElastiCache (Redis)', 'Serves ~85% of reads from memory')}
             <div class="lab__sub" data-show="cache"><select data-s="cacheType">${Object.keys(CACHE).map((k) => opt(k, `${k} — $${CACHE[k][0]}/hr`)).join('')}</select></div></div>
+
+          <div class="lab__sec"><span class="eyebrow">AI</span>
+            ${tog('ai', 'Amazon Bedrock (LLM)', 'Add an AI feature: chat, summaries, smart answers')}
+            <div class="lab__sub" data-show="ai">
+              <label class="lab__row"><span>Requests that use AI</span></label>
+              <select data-s="aiShare" data-num>${AI_SHARE.map((v) => opt(v, `${v * 100}% of requests`)).join('')}</select>
+              <label class="lab__row"><span>Model</span></label>
+              <select data-s="aiModel">${Object.entries(AI_MODELS).map(([k, [n, pi, po]]) => opt(k, `${n} — $${pi}/$${po} per M tokens`)).join('')}</select>
+              <label class="lab__row"><span>Prompt size</span></label>
+              <select data-s="aiIn" data-num>${AI_IN.map((v) => opt(v, `${fmt(v)} input tokens`)).join('')}</select>
+              <label class="lab__row"><span>Answer length</span></label>
+              <select data-s="aiOut" data-num>${AI_OUT.map((v) => opt(v, `${fmt(v)} output tokens`)).join('')}</select>
+              ${tog('rag', 'Vector search (RAG)', 'OpenSearch Serverless + embeddings; adds ~2k context tokens')}
+              ${tog('aiCache', 'AI response cache', 'Repeated questions (~30%) skip the model')}
+              <p class="lab__note">LLM prices are example rates. Check Amazon Bedrock pricing for your model.</p></div></div>
 
           <div class="lab__sec"><span class="eyebrow">Async</span>
             ${tog('sqs', 'Amazon SQS + Lambda worker', 'Moves slow work (email, images) off the request path')}</div>
@@ -654,6 +725,11 @@
         ['cost', 'Monthly cost', usd(m.total), ''],
         ['cpm', 'Cost / 1M req', usd((m.total / m.monthReq) * 1e6), ''],
       ];
+      if (m.ai) cells.push(
+        ['aittft', 'AI first token', `${m.ai.ttft.toFixed(1)} s`, cls(m.ai.ttft > 1.5, m.ai.ttft < 0.8)],
+        ['aitot', 'AI full answer', `${m.ai.total.toFixed(1)} s`, cls(m.ai.total > 10, m.ai.total < 3)],
+        ['aicost', 'AI cost / month', usd(m.ai.cost), ''],
+      );
       $('#lab-metrics').innerHTML = cells.map(([id, k, v, c]) => `<div class="metric ${c}${!live && prev[id] != null && prev[id] !== v ? ' flash' : ''}"><small>${k}</small><b>${v}</b></div>`).join('');
       cells.forEach(([id, , v]) => (prev[id] = v));
 

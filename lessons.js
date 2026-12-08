@@ -28,6 +28,8 @@
       ['testing', 'Testing'], ['cicd', 'CI/CD & Deployments']] },
     { id: 'design', title: 'Whole Systems', tone: 'var(--violet)', lessons: [
       ['hld-lld', 'HLD & LLD'], ['design-url-shortener', 'Design a URL Shortener'], ['design-news-feed', 'Design a News Feed'], ['design-chat', 'Design a Chat System']] },
+    { id: 'ai', title: 'AI Systems', tone: 'var(--blue)', lessons: [
+      ['llm-basics', 'How LLMs Work'], ['vector-db', 'Vector Databases'], ['rag', 'Retrieval-Augmented Generation'], ['llm-serving', 'Serving LLMs at Scale'], ['ai-agents', 'AI Agents & Tools'], ['ai-evals', 'Evaluating AI Systems'], ['design-ai-chat', 'Design a ChatGPT-style Assistant'], ['design-rag-search', 'Design an AI Document Search'], ['design-ai-reviewer', 'Design an AI Code Reviewer']] },
   ];
 
   const LESSONS = {};

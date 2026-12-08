@@ -605,7 +605,11 @@
       this.dots.push({ f, ids, path, seg: 0, t: 0, kind, fate, back: false, node, wait: 0 });
     }
 
+    // stop animating for good (used by mini stages on pages that get torn down)
+    destroy() { this.dead = true; this.paused = true; }
+
     loop(now) {
+      if (this.dead) return;
       const dt = Math.min(0.05, (now - this.last) / 1000);
       this.last = now;
       // viewBox tween

@@ -45,6 +45,7 @@
     architecture: '<rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/><rect x="8.5" y="4" width="7" height="6" rx="1"/><path d="M12 10v2M6.5 14v-2h11v2"/>',
     security: '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"/>',
     shipping: '<path d="M12 3c3 2 5 5.5 5 9l-2.5 3h-5L7 12c0-3.5 2-7 5-9z"/><circle cx="12" cy="9.5" r="1.6"/><path d="M9.5 15 8 20l4-2 4 2-1.5-5"/>',
+    ai: '<path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
     design: '<path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
   };
   const chGlyph = (id, size) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CH_ICONS[id] || ICONS.book}</svg>`;
@@ -63,7 +64,7 @@
   const CALLOUT = { warn: ['alert', 'Watch out'], tip: ['bulb', 'Good to know'], insight: ['sparkles', 'Key idea'], next: ['arrow', 'Coming up'] };
   const KIND = { concept: 'Concept', problem: 'Problem', technique: 'Technique', recap: 'Recap' };
   const LEGEND = { req: 'request', res: 'response', err: 'failed', msg: 'message', hit: 'cache hit' };
-  const NAV = [['Learn', 'book', true], ['Practice', 'settings'], ['Design Lab', 'window'], ['Cheatsheets', 'sheets']];
+  const NAV = [['Learn', 'book', true], ['Practice', 'settings'], ['Design Lab', 'window'], ['Cheatsheets', 'sheets'], ['AI Learning', 'sparkles']];
 
   const logo = `<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
       <path d="M16 10.6V15.4M8.2 19.4V15.4H23.8V18.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
@@ -78,7 +79,7 @@
       <button class="menu-btn" id="menu-btn" aria-label="Open the course menu">${icon('menu', 20, 2.2)}</button>
       <a class="brand" href="#/">${logo}<span class="brand__name">System <span>Design</span></span></a>
       <nav class="nav">${NAV.map(([l, i, a]) => `<button class="nav__item ${a ? 'is-active' : ''}" data-nav="${l}">${icon(i, 16)}<span>${l}</span></button>`).join('')}</nav>
-      <button class="search" id="search-open" aria-label="Search the course">${icon('search', 16)}<span class="search__hint">Search lessons…</span><kbd>${isMac ? '⌘K' : 'Ctrl K'}</kbd></button>
+      <button class="search" id="search-open" aria-label="Search the course">${icon('search', 16)}<span class="search__hint">Search lessons & AI…</span><kbd>${isMac ? '⌘K' : 'Ctrl K'}</kbd></button>
       <button class="icon-btn" id="skin-btn" aria-label="Switch look"></button>
       <button class="icon-btn" id="font-btn" aria-label="Change font"></button>
       <button class="icon-btn" id="theme-btn" aria-label="Toggle theme"></button>
@@ -264,15 +265,16 @@
   function setNav(label) {
     document.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('is-active', b.dataset.nav === label));
   }
-  function showView(name) {
-    if (viewName === name) return;
+  function showView(name, sub) {
+    if (viewName === name && activeView?.sub) return activeView.sub(sub);
+    if (viewName === name) viewName = null; // view can't switch sub-pages itself: re-render it
     activeView?.destroy?.();
     viewName = name;
     stage.paused = true;
     $('.body').hidden = true;
     $('#view').hidden = false;
     $('#view').scrollTop = 0;
-    activeView = window.VIEWS[name].render($('#view')) || {};
+    activeView = window.VIEWS[name].render($('#view'), sub) || {};
     setNav(window.VIEWS[name].nav);
     document.title = `${window.VIEWS[name].nav} — System Design`;
   }
@@ -290,7 +292,7 @@
 
   function route() {
     const [, id, step] = location.hash.split('/');
-    if (id && window.VIEWS[id]) return showView(id);
+    if (id && window.VIEWS[id]) return showView(id, step);
     hideView();
     if (id && LESSONS[id]) return openLesson(id, step ? +step - 1 : 0);
     const last = store.get('last', null);
@@ -359,7 +361,7 @@
   $('#theme-btn').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
   setTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 
-  const NAV_ROUTE = { Learn: null, Practice: 'practice', 'Design Lab': 'lab', Cheatsheets: 'cheatsheets' };
+  const NAV_ROUTE = { Learn: null, Practice: 'practice', 'Design Lab': 'lab', Cheatsheets: 'cheatsheets', 'AI Learning': 'ai' };
   document.querySelectorAll('[data-nav]').forEach((b) => (b.onclick = () => {
     const r = NAV_ROUTE[b.dataset.nav];
     if (r) location.hash = `#/${r}`;
@@ -385,13 +387,19 @@
     $('#sx-input').focus();
   }
   const closeSearch = () => ($('#sx').hidden = true);
+  const strip = (h) => h.replace(/<[^>]+>/g, ' ').toLowerCase();
   function renderSearch(q) {
     q = q.trim().toLowerCase();
-    sxResults = ORDER.map((id) => LESSONS[id]).filter((l) => !q || l.title.toLowerCase().includes(q) || l.subtitle.toLowerCase().includes(q) || l.steps.some((s) => s.title.toLowerCase().includes(q)));
+    const lessons = ORDER.map((id) => LESSONS[id]).filter((l) => !q || l.title.toLowerCase().includes(q) || l.subtitle.toLowerCase().includes(q) || l.steps.some((s) => s.title.toLowerCase().includes(q)))
+      .map((l) => ({ href: `#/${l.id}`, title: l.title, sub: `${CHAPTERS.find((c) => c.id === l.chapter).title}${l.placeholder ? ' · soon' : ''}`, ic: 'book' }));
+    const ai = (window.AI_TUTORIAL || []).filter((p) => q && (p.title.toLowerCase().includes(q) || strip(p.body).includes(q)))
+      .sort((a, b) => b.title.toLowerCase().includes(q) - a.title.toLowerCase().includes(q))
+      .map((p) => ({ href: `#/ai/${p.id}`, title: p.title, sub: `AI Learning · ${p.group}`, ic: 'sparkles' }));
+    sxResults = q ? [...lessons.filter((r) => r.title.toLowerCase().includes(q)), ...ai.filter((r) => r.title.toLowerCase().includes(q)), ...lessons.filter((r) => !r.title.toLowerCase().includes(q)), ...ai.filter((r) => !r.title.toLowerCase().includes(q))] : lessons;
     sxIndex = 0;
     $('#sx-list').innerHTML = sxResults.length
-      ? sxResults.map((l, i) => `<a class="sx__item ${i === 0 ? 'is-active' : ''}" href="#/${l.id}">${icon('book', 14)}<span>${l.title}</span><small>${CHAPTERS.find((c) => c.id === l.chapter).title}${l.placeholder ? ' · soon' : ''}</small></a>`).join('')
-      : '<div class="sx__empty">No lessons match.</div>';
+      ? sxResults.map((r, i) => `<a class="sx__item ${i === 0 ? 'is-active' : ''}" href="${r.href}">${icon(r.ic, 14)}<span>${r.title}</span><small>${r.sub}</small></a>`).join('')
+      : '<div class="sx__empty">Nothing matches.</div>';
   }
   $('#search-open').onclick = openSearch;
   $('#sx').addEventListener('click', (e) => { if (e.target.id === 'sx' || e.target.closest('a')) closeSearch(); });
@@ -404,7 +412,7 @@
       items.forEach((it, i) => it.classList.toggle('is-active', i === sxIndex));
       items[sxIndex]?.scrollIntoView({ block: 'nearest' });
     } else if (e.key === 'Enter' && sxResults[sxIndex]) {
-      location.hash = `#/${sxResults[sxIndex].id}`;
+      location.hash = sxResults[sxIndex].href;
       closeSearch();
     } else if (e.key === 'Escape') closeSearch();
   });
